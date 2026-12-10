@@ -67,6 +67,9 @@
   .man .row { flex-wrap:nowrap; }
   .man select { min-width:0; flex:1; }
   .man select.who-sel { flex:1.3; }
+  .man .row.mp { margin-top:6px; }
+  .man .who { flex:1; font-size:15px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .s-grid td.multi { font-size:14px; }
   .seg.sm button { padding:6px 14px; }
   .need { outline:2px solid #f0a020; outline-offset:1px; }
   .s-grid td.mn { background:#fff6d6; }
@@ -153,7 +156,7 @@
     <h2>5. 직접 지정 <small>(특정 근무지·시간에 사람 넣기)</small></h2>
     <div id="manual"></div>
     <button id="addManual">+ 근무자 지정</button>
-    <p class="hint">지정할 때마다 근무 횟수 인정 여부를 골라줘. <b>인정</b>하면 그 사람의 지정 시간 이후 첫 자동 차례가 한 번 빠지고(뒤에 차례가 없으면 앞 차례), <b>불인정</b>이면 순번은 그대로 돌고 지정 근무는 추가로 서.</p>
+    <p class="hint">한 줄에 여러 명을 넣으면 그 근무지·시간 한 칸에 같이 들어가 (예: 11·12·13). 사람마다 근무 횟수 인정 여부를 골라줘. <b>인정</b>하면 그 사람의 지정 시간 이후 첫 자동 차례가 한 번 빠지고(뒤에 차례가 없으면 앞 차례), <b>불인정</b>이면 순번은 그대로 돌고 지정 근무는 추가로 서.</p>
   </section>
 
   <section class="card">
@@ -479,40 +482,50 @@ function renderFixed() {
 }
 
 // ---------- 화면: 직접 지정 ----------
-// S.manual[구분] = [{ no, post, slot, count }]  count: true=근무 횟수 인정, false=불인정, null=아직 안 고름
-function manualList() { S.manual = S.manual || {}; return (S.manual[S.shift] = S.manual[S.shift] || []); }
+// S.manual[구분] = [{ nos: [번호...], post, slot, counts: { 번호: true=인정 / false=불인정 / null=아직 안 고름 } }]
+// 한 줄에 여러 명 = 같은 근무지·같은 타임 한 칸에 같이 들어감 (표에는 11·12·13)
+// 예전 형식 { no, count } 은 읽을 때 바꿔줌
+function normMan(m) {
+  if (!m.nos) { m.nos = m.no ? [m.no] : []; m.counts = m.no ? { [m.no]: m.count ?? null } : {}; delete m.no; delete m.count; }
+  m.counts = m.counts || {};
+  return m;
+}
+function manualList() { S.manual = S.manual || {}; const l = (S.manual[S.shift] = S.manual[S.shift] || []); l.forEach(normMan); return l; }
 function renderManual() {
   const list = manualList(), posts = S.posts[S.shift], r = roster();
   const first = Math.max(0, posts.findIndex(used));
+  const nm = no => esc(r.find(p => p.no === no)?.name || '');
   const box = document.getElementById('manual'); box.innerHTML = '';
   list.forEach((m, idx) => {
     if (!posts[m.post] || !used(posts[m.post])) m.post = first;
     const d = document.createElement('div'); d.className = 'man';
-    const people = members().map(no => `<option value="${no}" ${m.no === no ? 'selected' : ''}>${no} ${esc(r.find(p => p.no === no)?.name || '')}</option>`).join('');
+    const rest = members().filter(no => !m.nos.includes(no)).map(no => `<option value="${no}">${no} ${nm(no)}</option>`).join('');
     d.innerHTML = `<div class="row">
-        <select class="who-sel ${m.no ? '' : 'need'}"><option value="">근무자</option>${people}</select>
-        <select>${posts.map((p, j) => used(p) ? `<option value="${j}" ${m.post === j ? 'selected' : ''}>${esc(p.name)}</option>` : '').join('') || '<option>근무지 없음</option>'}</select>
-        <select>${slotOptions(m.slot)}</select>
+        <select class="ps">${posts.map((p, j) => used(p) ? `<option value="${j}" ${m.post === j ? 'selected' : ''}>${esc(p.name)}</option>` : '').join('') || '<option>근무지 없음</option>'}</select>
+        <select class="ss">${slotOptions(m.slot)}</select>
+        <button class="del" data-delall>✕</button>
       </div>
-      <div class="row" style="margin-top:6px">
-        <span class="hint" style="margin:0">근무 횟수</span>
-        <div class="seg sm ${m.count == null ? 'need' : ''}">
-          <button data-c="1" class="${m.count === true ? 'on' : ''}">인정</button><button data-c="0" class="${m.count === false ? 'on' : ''}">불인정</button>
+      ${m.nos.map(no => `<div class="row mp">
+        <span class="who">${no} ${nm(no)}</span>
+        <div class="seg sm ${m.counts[no] == null ? 'need' : ''}">
+          <button data-c="1" data-no="${no}" class="${m.counts[no] === true ? 'on' : ''}">인정</button><button data-c="0" data-no="${no}" class="${m.counts[no] === false ? 'on' : ''}">불인정</button>
         </div>
-        <button class="del">✕</button>
-      </div>`;
-    const [who, ps, ss] = d.querySelectorAll('select');
-    who.onchange = e => { m.no = e.target.value; save(); renderManual(); };
-    ps.onchange = e => { m.post = +e.target.value; save(); };
-    ss.onchange = e => { m.slot = +e.target.value; save(); };
-    d.querySelectorAll('[data-c]').forEach(b => b.onclick = () => { m.count = b.dataset.c === '1'; save(); renderManual(); });
-    d.querySelector('.del').onclick = () => { list.splice(idx, 1); save(); renderManual(); };
+        <button class="del" data-rm="${no}">빼기</button>
+      </div>`).join('')}
+      <div class="row mp"><select class="add ${m.nos.length ? '' : 'need'}"><option value="">+ 근무자 ${m.nos.length ? '더 넣기' : '고르기'}</option>${rest}</select>
+        ${m.nos.length > 1 ? `<span class="hint" style="margin:0">${m.nos.length}명 한 칸</span>` : ''}</div>`;
+    d.querySelector('.ps').onchange = e => { m.post = +e.target.value; save(); };
+    d.querySelector('.ss').onchange = e => { m.slot = +e.target.value; save(); };
+    d.querySelector('.add').onchange = e => { const no = e.target.value; if (!no) return; m.nos.push(no); m.counts[no] = null; save(); renderManual(); };
+    d.querySelectorAll('[data-c]').forEach(b => b.onclick = () => { m.counts[b.dataset.no] = b.dataset.c === '1'; save(); renderManual(); });
+    d.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { const no = b.dataset.rm; m.nos = m.nos.filter(x => x !== no); delete m.counts[no]; save(); renderManual(); });
+    d.querySelector('[data-delall]').onclick = () => { list.splice(idx, 1); save(); renderManual(); };
     box.appendChild(d);
   });
 }
 document.getElementById('addManual').onclick = () => {
   const posts = S.posts[S.shift];
-  manualList().push({ no: '', post: Math.max(0, posts.findIndex(used)), slot: 0, count: null });
+  manualList().push({ nos: [], post: Math.max(0, posts.findIndex(used)), slot: 0, counts: {} });
   save(); renderManual();
 };
 
@@ -550,25 +563,27 @@ function schedule(opts = {}) {
 
   // 직접 지정
   const manualCells = [], pendingSkip = {};
-  for (const m of (S.manual?.[shift] || [])) {
-    if (!m.no) continue;
-    const at = `${m.no} ${slotStart(m.slot)} ${posts[m.post]?.name || ''}`;
-    const v = grid[m.slot][m.post];
-    if (v === null || v === undefined) { log.push(`⚠ 지정 ${at}: 비어 있는 근무지 칸이라 뺐어`); continue; }
-    if (v === 'X') { log.push(`⚠ 지정 ${at}: 운영 안 하는 시간이라 뺐어`); continue; }
-    if (v) { log.push(`⚠ 지정 ${at}: 그 칸에 이미 ${v}가 있어서 뺐어`); continue; }
-    if (grid[m.slot].includes(m.no)) { log.push(`⚠ 지정 ${at}: 같은 시간에 이미 다른 칸에 지정돼 있어서 뺐어`); continue; }
-    if (blocked(m.no, m.slot)) log.push(`⚠ 지정 ${at}: ${notePlain(m.no)}와 시간이 겹치는데 지정대로 넣었어`);
-    grid[m.slot][m.post] = m.no;
-    manualCells.push({ i: m.slot, j: m.post, no: m.no, count: !!m.count });
-    if (m.count) (pendingSkip[m.no] = pendingSkip[m.no] || []).push(m.slot);
+  for (const m0 of (S.manual?.[shift] || [])) {
+    const m = normMan(clone(m0));
+    for (const no of m.nos) {
+      const at = `${no} ${slotStart(m.slot)} ${posts[m.post]?.name || ''}`;
+      const v = grid[m.slot][m.post];
+      if (v === null || v === undefined) { log.push(`⚠ 지정 ${at}: 비어 있는 근무지 칸이라 뺐어`); continue; }
+      if (v === 'X') { log.push(`⚠ 지정 ${at}: 운영 안 하는 시간이라 뺐어`); continue; }
+      if (fixedCells.has(`${m.slot},${m.post}`)) { log.push(`⚠ 지정 ${at}: 그 칸에 이미 ${v}가 있어서 뺐어`); continue; }
+      if (inRow0(grid, no, m.slot)) { log.push(`⚠ 지정 ${at}: 같은 시간에 이미 다른 칸에 지정돼 있어서 뺐어`); continue; }
+      if (blocked(no, m.slot)) log.push(`⚠ 지정 ${at}: ${notePlain(no)}와 시간이 겹치는데 지정대로 넣었어`);
+      grid[m.slot][m.post] = v ? `${v}·${no}` : no; // 여러 명이면 한 칸에 같이
+      manualCells.push({ i: m.slot, j: m.post, no, count: !!m.counts[no] });
+      if (m.counts[no]) (pendingSkip[no] = pendingSkip[no] || []).push(m.slot);
+    }
   }
   Object.values(pendingSkip).forEach(a => a.sort((x, y) => x - y));
 
   let ptr = Math.max(0, order.indexOf(document.getElementById('startNo').value));
   let carry = [];
   const consumed = new Set(), lastSlot = {}, lastPost = {}, count = Object.fromEntries(order.map(n => [n, 0]));
-  const inRow = (no, i) => i >= 0 && i < 12 && grid[i].includes(no);
+  const inRow = (no, i) => inRow0(grid, no, i);
   const can = (no, i, picks) => !blocked(no, i) && lastSlot[no] !== i - 1 && !picks.includes(no) && !inRow(no, i) && !avoid.has(`${no}@${i}`);
   // 미뤄진 사람은 지정·고정 근무 바로 앞뒤에도 안 넣음
   const canCarry = (no, i, picks) => can(no, i, picks) && !inRow(no, i - 1) && !inRow(no, i + 1);
@@ -621,10 +636,10 @@ function schedule(opts = {}) {
   const isAuto = (i, j) => !fixedCells.has(`${i},${j}`) && !manualCells.some(m => m.i === i && m.j === j);
   for (const [no, slots] of Object.entries(pendingSkip)) for (const s of slots) {
     let t = -1, tj = -1;
-    for (let i = s - 1; i >= 0 && t < 0; i--) { const j = grid[i].indexOf(no); if (j >= 0 && isAuto(i, j)) { t = i; tj = j; } }
+    for (let i = s - 1; i >= 0 && t < 0; i--) { const j = grid[i].findIndex(v => hasNo(v, no)); if (j >= 0 && isAuto(i, j)) { t = i; tj = j; } }
     if (t < 0) { log.push(`⚠ ${no} ${slotStart(s)} 지정 근무 인정: 뺄 자동 차례가 없어서 그대로 뒀어`); continue; }
     // 채울 사람: 그 시간에 가능한 사람 중 근무 횟수가 제일 적은 사람 (같으면 다음 순번에 가까운 사람)
-    const times = c => grid.flat().filter(v => v === c).length;
+    const times = c => grid.flat().filter(v => hasNo(v, c)).length;
     let sub = null, subK = -1;
     for (let k = 0; k < N; k++) {
       const c = order[(ptr + k) % N];
@@ -641,15 +656,21 @@ function schedule(opts = {}) {
     shift, posts: posts.map(p => p.name || ''), date: S.date, rosterText: S.rosterText, driver: S.driver };
 }
 
+// 한 칸에 여러 명이 들어갈 수 있음: "11·12·13"
+const codesOf = v => (v && v !== 'X') ? String(v).split(/[·,\s]+/).filter(Boolean) : [];
+const hasNo = (v, no) => codesOf(v).includes(no);
+const inRow0 = (grid, no, i) => i >= 0 && i < 12 && grid[i].some(v => hasNo(v, no));
+
 // 근무 횟수: 불인정 지정 근무는 빼고 셈
 function counts(res) {
   const c = Object.fromEntries(members().map(n => [n, 0]));
   const extra = Object.fromEntries(members().map(n => [n, 0]));
-  const nc = new Set((res.manualCells || []).filter(m => !m.count).map(m => `${m.i},${m.j}`));
   res.grid.forEach((row, i) => row.forEach((v, j) => {
-    if (!(v in c)) return;
-    if (nc.has(`${i},${j}`) && res.grid[i][j] === (res.manualCells.find(m => m.i === i && m.j === j)?.no)) extra[v]++;
-    else c[v]++;
+    for (const no of codesOf(v)) {
+      if (!(no in c)) continue;
+      const mc = (res.manualCells || []).find(m => m.i === i && m.j === j && m.no === no);
+      if (mc && !mc.count) extra[no]++; else c[no]++;
+    }
   }));
   return { c, extra };
 }
@@ -657,10 +678,10 @@ function counts(res) {
 // 연속 근무 찾기 (지정·고정·직접 고친 칸 포함)
 function consecIssues(res) {
   const fixed = new Set([...(res.fixedCells || []), ...(res.manualCells || []).map(m => `${m.i},${m.j}`), ...(res.edited || [])]);
-  const codes = new Set(res.grid.flat().filter(v => v && v !== 'X'));
+  const codes = new Set(res.grid.flat().flatMap(codesOf));
   const out = [];
   for (const no of codes) for (let i = 0; i < 11; i++) {
-    const a = res.grid[i].indexOf(no), b = res.grid[i + 1].indexOf(no);
+    const a = res.grid[i].findIndex(v => hasNo(v, no)), b = res.grid[i + 1].findIndex(v => hasNo(v, no));
     if (a < 0 || b < 0) continue;
     const autoA = !fixed.has(`${i},${a}`), autoB = !fixed.has(`${i + 1},${b}`);
     // 바꿀 칸: 자동으로 들어간 칸 (둘 다 자동이면 뒤 칸)
@@ -701,11 +722,12 @@ function renderResult() {
   document.getElementById('sheet').innerHTML = sheetHTML(res);
   document.querySelectorAll('#sheet td.cell').forEach(td => td.onclick = () => {
     const [i, j] = td.dataset.ij.split(',').map(Number);
-    const v = prompt(`${slotLabel(i)} ${res.posts[j] || ''} 근무자 번호 (비우기 = 빈칸, X = 미운영)`, res.grid[i][j]);
+    const v = prompt(`${slotLabel(i)} ${res.posts[j] || ''} 근무자 번호 (여러 명은 띄어쓰기나 쉼표로, 비우기 = 빈칸, X = 미운영)`, res.grid[i][j]);
     if (v === null) return;
-    res.grid[i][j] = v.trim(); res.dirty = true;
+    const t = v.trim();
+    res.grid[i][j] = t.toUpperCase() === 'X' ? 'X' : codesOf(t).join('·'); res.dirty = true;
     res.edited = [...new Set([...(res.edited || []), `${i},${j}`])];
-    res.manualCells = (res.manualCells || []).filter(m => !(m.i === i && m.j === j && m.no !== res.grid[i][j]));
+    res.manualCells = (res.manualCells || []).filter(m => !(m.i === i && m.j === j && !hasNo(res.grid[i][j], m.no)));
     save(); renderResult();
   });
   document.querySelectorAll('#summary [data-keep]').forEach(b => b.onclick = () => {
@@ -744,7 +766,8 @@ function sheetHTML(res) {
   res.grid.forEach((row, i) => {
     g += `<tr><th class="time">${slotLabel(i)}</th>` + row.map((v, j) => {
       const mn = (res.manualCells || []).some(m => m.i === i && m.j === j);
-      const cls = v === null || v === undefined ? 'blank' : v === 'X' ? 'x' : fx.has(`${i},${j}`) ? 'fx cell' : mn ? 'mn cell' : 'cell';
+      let cls = v === null || v === undefined ? 'blank' : v === 'X' ? 'x' : fx.has(`${i},${j}`) ? 'fx cell' : mn ? 'mn cell' : 'cell';
+      if (codesOf(v).length > 1) cls += ' multi';
       return `<td class="${cls}" data-ij="${i},${j}">${esc(v)}</td>`;
     }).join('') + '</tr>';
   });
@@ -762,8 +785,8 @@ document.getElementById('make').onclick = () => {
   const bad = Object.keys(S.status).filter(n => entries(n).some(s => TYPES[s.type]?.time && (!s.from || !s.to)));
   if (bad.length) { alert(`시간을 안 넣은 사람이 있어: ${bad.join(', ')}`); return; }
   const man = manualList();
-  if (man.some(m => !m.no)) { alert('직접 지정에서 근무자를 안 고른 줄이 있어'); return; }
-  const undecided = man.filter(m => m.count == null).map(m => `${m.no}(${slotStart(m.slot)})`);
+  if (man.some(m => !m.nos.length)) { alert('직접 지정에서 근무자를 안 고른 줄이 있어'); return; }
+  const undecided = man.flatMap(m => m.nos.filter(no => m.counts[no] == null).map(no => `${no}(${slotStart(m.slot)})`));
   if (undecided.length) { alert(`직접 지정한 근무를 근무 횟수로 인정할지 골라줘: ${undecided.join(', ')}`); return; }
   S.result = schedule(); save(); renderResult();
   document.getElementById('resultCard').scrollIntoView({ behavior: 'smooth' });
@@ -879,7 +902,7 @@ function sheetCanvas(res) {
     row.forEach((v, j) => {
       const x = M + timeW + j * colW; box(x, y, colW, rowH);
       if (v === 'X') { line(x + colW * .3, y + 6, x + colW * .7, y + rowH - 6); line(x + colW * .7, y + 6, x + colW * .3, y + rowH - 6); }
-      else if (v) text(v, x + colW / 2, y + rowH / 2, { size: 21, bold: fx.has(`${i},${j}`) });
+      else if (v) text(v, x + colW / 2, y + rowH / 2, { size: codesOf(v).length > 2 ? 16 : 21, bold: fx.has(`${i},${j}`), maxW: colW - 8 });
     });
   });
   const mx = W - M - memoW;
